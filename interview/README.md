@@ -175,7 +175,9 @@ cells: `judge` is mechanical and the finding text is where a candidate shows its
 
 Everything lands under `model-research/ra-interview/` — envelope rows, effort and
 long-context JSON, and per-scenario interview transcripts — so the write-up can quote
-the candidate rather than paraphrase it. Results for the sprint-19 candidates are in
+the candidate rather than paraphrase it. `interview.smoke` prints rather than writes; a
+candidate's smoke is recorded by hand under `envelope/smoke/` (Edge0-145B, sprint 28, was
+the first, served through `edge0-infer` rather than vLLM). Results for the sprint-19 candidates are in
 `sprints/sprint-19-ra-interview.md`; the gradient, floor and effort measurements (sprint
 22) in `sprints/sprint-22-ladder-next-rungs.md`, and the ten-minute reading of both in
 `docs/findings/ra-interview-2026-09.md`.
