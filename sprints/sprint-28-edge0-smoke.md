@@ -114,3 +114,14 @@ are under `/scratch/edge0/logs/`.
   It needs kvllm down for the interview's duration, and it needs `interview.run` pointed at
   `edge0_145b` on port 8000. The smoke shows the API surface it uses works. This is Ken's
   decision, so it is a question, not a work item.
+
+## Deployed
+
+**Nothing deployed this sprint: a deliberate no-op.** The squash merge `6a5e968` (PR #16)
+touched only `sprints/`, `model-research/ra-interview/envelope/smoke/` and
+`interview/README.md`. None of these is on the serve path, so the declared `deploy-kvllm`
+step had nothing to restart. The overseer's clearance said the same: "sprint-ship only, no
+deploy" (korg:5200 comment 5402).
+
+The overseer also verified on kai at 15:03 PST that `kvllm.service` was serving the
+incumbent with the pinned `--revision` and `--enable-prompt-tokens-details`.
