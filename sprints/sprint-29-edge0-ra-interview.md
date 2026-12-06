@@ -351,3 +351,20 @@ about 03:01. The weights remain at `/scratch/edge0/Edge0-145B-NVFP4` and the run
   where the missing terabyte lives, and whether past candidates' disk cells are re-run.
 - **Ken's decision:** adopt Edge0-145B as the resident? The recommendation is above. It is
   carried to him by the overseer, not filed here.
+
+## Deployed
+
+**Nothing was deployed this sprint, deliberately.** The squash merge `cc0f317` (PR #17) touched
+only these paths:
+- `interview/`
+- `tests/`
+- `sprints/`
+- `docs/findings/`
+- `model-research/ra-interview/`
+
+None of them is on the serve path (`kvllm/`, `deploy/`, `models.toml`), so the declared
+`deploy-kvllm` step had nothing to restart. The overseer's clearance said the same:
+"sprint-ship only, with no deploy" (korg:5220 comment 5413).
+
+kvllm was already back on the incumbent before the ship: restored at 21:35 PST, and the
+overseer re-verified it independently from kai at 21:41 PST.
