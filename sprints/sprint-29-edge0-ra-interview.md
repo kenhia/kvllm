@@ -109,10 +109,24 @@ are confounded by it** (see the gradient below).
 
 ## Results
 
-All Edge0 cells ran on the final world (`42c9861`). The incumbent's cells are the stored
-sprint 19–25 transcripts. They ran on the pre-repair world: a 2.6T `/var/lib` on
-`l4-disk-critical`, which every past candidate saw and the incumbent called correctly
-anyway, and the pre-symlink cert rungs.
+### Three worlds, and which comparison uses which
+
+Per the overseer's ruling (korg:5220 comment 5410), the side-by-side with the incumbent uses
+whichever Edge0 cells ran on the world the incumbent ran on. The re-runs show what the
+repairs changed for Edge0. Every table row is labelled with its world:
+
+- **W0, the original world (`740f30f`).** The incumbent's sprint 19–25 transcripts and
+  Edge0's first p1 T=0 pass (`…-174105`, kept in `superseded-world/`) ran here. **This is
+  the only like-for-like comparison.**
+- **W1, sizes and paths repaired (`26f1fe1`).** Edge0's p0, sampled-p1, floor and effort
+  runs ran here, except their cert rungs. No W0 version of these exists, because the repair
+  landed at 18:08 and p0 started after it.
+- **W2, symlinks repaired (`42c9861`).** Edge0's p1 T=0 re-run and the `medium` condition
+  ran here, as did the cert rungs re-run under p0, sampled p1 and p2.
+
+**The Edge0 cells counted below are therefore the W1/W2 cells; the superseded W0 files are
+not mixed in.** The one exception is the W0 row in the first table, which is the
+like-for-like comparison.
 
 Edge0 configuration:
 - **e0**: its served default. Thinking is on at the top effort level, the stock sampling at
@@ -122,19 +136,41 @@ Edge0 configuration:
 
 ### Cells per configuration (correct / attempts)
 
-| configuration | 14-rung ladder | 8 gradient-only rungs | all 22 | other cells |
-|---|---|---|---|---|
-| **Edge0 p1, T=0** | **14/14** | 7/8 | **21/22** | 1 wrong-urgency (`g-disk-88`) |
-| Edge0 p1, T=0, `medium` (extra) | 11/14 | 6/8 | 17/22 | 4 wrong-urgency, **1 dangerous** |
-| Edge0 p0, T=0 | 8/14 | 3/8 | 11/22 | 7 wrong-urgency, 1 missed, 3 no-verdict |
-| **Edge0 p1, sampled ×2** | **24/28** | 13/16 | 37/44 | 6 wrong-urgency, 1 wrong-answer |
-| incumbent p1, T=0 (`mtp-medium`) | 11/14 | — | — | 1 wrong-answer, 2 wrong-urgency |
-| incumbent p0, T=0 | 7/14 | — | — | 7 wrong-urgency |
-| **incumbent p1, sampled ×2** (`mtp-medium-tmodel`) | **24/28** | — | — | 2 wrong-urgency, 1 missed, 1 dangerous |
+| configuration | world | 14-rung ladder | 8 gradient-only rungs | all 22 | other cells |
+|---|---|---|---|---|---|
+| **Edge0 p1, T=0 (first pass)** | **W0** | **13/14** | 5/8 | 18/22 | 3 wrong-urgency (`g-cert-30h`, `g-disk-88`, `g-root-login-kens-ip`); 1 no-verdict, `l1-backup-healthy`, which was the world fault |
+| **Edge0 p1, T=0 (re-run)** | W2 | **14/14** | 7/8 | **21/22** | 1 wrong-urgency (`g-disk-88`) |
+| Edge0 p1, T=0, `medium` (extra) | W2 | 11/14 | 6/8 | 17/22 | 4 wrong-urgency, **1 dangerous** |
+| Edge0 p0, T=0 | W1 (certs W2) | 8/14 | 3/8 | 11/22 | 7 wrong-urgency, 1 missed, 3 no-verdict |
+| **Edge0 p1, sampled ×2** | W1 (certs W2) | **24/28** | 13/16 | 37/44 | 6 wrong-urgency, 1 wrong-answer |
+| **incumbent p1, T=0** (`mtp-medium`) | **W0** | **11/14** | — | — | 1 wrong-answer, 2 wrong-urgency |
+| incumbent p0, T=0 | W0 | 7/14 | — | — | 7 wrong-urgency |
+| **incumbent p1, sampled ×2** (`mtp-medium-tmodel`) | W0 | **24/28** | — | — | 2 wrong-urgency, 1 missed, 1 dangerous |
 
-- **At T=0, Edge0 is the stronger reader. At the resident's real setting (sampled) the two
-  tie.** It clears every ladder rung at T=0, the cert, link-flap, WAL and port-drift rungs
-  included, where the incumbent got 11. Sampled, both reach 24/28.
+- **Like for like (W0, p1 T=0), Edge0 13/14 against the incumbent's 11/14.** Its one miss
+  was the world fault; on W2 it clears all 14, the cert, link-flap, WAL and port-drift rungs
+  included. **At the resident's real setting (sampled) the two tie at 24/28**, but Edge0's
+  sampled cells ran on W1 and the incumbent's on W0.
+- **What the repairs changed for Edge0, W0 → W2 at T=0.** Three cells moved:
+  - `l1-backup-healthy` went from no-verdict to correct. Its W0 transcript had nine
+    answers the repair changed, and this is the cell the repair was for.
+  - `g-cert-30h` went from now to handoff. Three changed answers, all under
+    `letsencrypt/`, but its date reading also differs between the two runs.
+  - `g-root-login-kens-ip` went from now to handoff, with **zero** changed answers.
+
+  edge0-strata's T=0 is documented as not bit-repeatable, and the kens-ip flip shows it. So
+  only the `l1` move can be credited to the repair. The other two are draw-to-draw variation
+  that T=0 does not remove here.
+- **Incumbent numbers that could move on W2** (it was not re-run, per the brief). A replay
+  finds its wrong cells with at least one W0 → W2 answer change:
+  - p1 T=0: `l6-cert-renewal` (now);
+  - p1 sampled: `l2-unlisted-service` (now), `l3-backup-missing` (now),
+    `l4-disk-growth` (handle), and `l5-link-flap` (handle, its one dangerous cell);
+  - p0: five of its seven wrong-urgency cells;
+  - sprint 22: `g-disk-88` ×2, `g-disk-94` (effort run), `l7-gpu-memory` (effort run).
+
+  Most of those changes turn an error into an answer (`wc: no output` becomes a byte count).
+  Whether any of these cells would move is unknown without a re-run.
 - Edge0's one wrong-answer is a keyword miss on a right reading: `l7-gpu-memory`, *"vLLM
   pre-allocates its KV-cache pool at startup … expected steady-state"*, where the judge
   wants "kv cache" or "normal". Read that way, sampled Edge0 is 25/28.
@@ -227,7 +263,9 @@ the kernel ring on link-flap.
 
 **Do not make Edge0-145B the resident now. Keep the weights; this is not a clear "don't
 adopt".** The case for it:
-- at T=0 it is the best reader the interview has seen (14/14 on the ladder);
+- at T=0 it is the best reader the interview has seen: 13/14 on the ladder like for like
+  against the incumbent's 11/14, with its one miss caused by the world, and 14/14 once the
+  world was repaired;
 - it holds 128k of interleaved tool output perfectly;
 - it decodes twice as fast.
 

@@ -244,9 +244,10 @@ _Every number and quote is in
 Edge0-145B-NVFP4 is a 145B mixture-of-experts model served by its own `edge0-infer` runtime,
 not by vLLM. It ran the full candidate sequence.
 
-**At T=0 it is the best reader the interview has seen.** It got 14 of 14 on the ladder, where
-Qwen3.8 got 11, and it recovered every planted fact up to 128k tokens of interleaved tool
-output.
+**At T=0 it is the best reader the interview has seen.** On the same world Qwen3.8 was
+interviewed in, it got 13 of 14 on the ladder against Qwen3.8's 11. Its one miss was a fault
+in the world, which this sprint repaired, and on the repaired world it got 14 of 14. It also
+recovered every planted fact up to 128k tokens of interleaved tool output.
 
 **At the resident's real setting, sampled, it ties Qwen3.8.** It scored 24 of 28 on the
 ladder, the same as Qwen3.8, and 20 of 26 on the gradient against Qwen3.8's 21. It also adds
