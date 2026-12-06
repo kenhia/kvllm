@@ -26,6 +26,7 @@ import random
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from pathlib import Path
 
@@ -298,12 +299,21 @@ SYSTEM = (
 
 
 def served_max_len(base_url: str, model: str) -> int | None:
-    """vLLM reports the served window on /v1/models; None if it does not."""
+    """The served window from /v1/models: vLLM's `max_model_len`, edge0-infer's
+    `context_length`, or edge0-strata's `meta.n_ctx` (llama-server's shape); None if
+    none is reported."""
     try:
         with urllib.request.urlopen(base_url.rstrip("/") + "/models", timeout=30) as r:
             for m in json.load(r).get("data", []):
-                if m.get("id") == model and m.get("max_model_len"):
-                    return int(m["max_model_len"])
+                if m.get("id") != model:
+                    continue
+                n = (
+                    m.get("max_model_len")
+                    or m.get("context_length")
+                    or (m.get("meta") or {}).get("n_ctx")
+                )
+                if n:
+                    return int(n)
     except Exception:
         return None
     return None
@@ -326,16 +336,34 @@ def cap_targets(
     return out
 
 
-def tokenize(base_url: str, model: str, text: str) -> int:
-    url = base_url.rsplit("/v1", 1)[0] + "/tokenize"
+def _post(url: str, body: dict) -> dict:
     req = urllib.request.Request(
         url,
-        data=json.dumps({"model": model, "prompt": text}).encode(),
+        data=json.dumps(body).encode(),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=120) as r:
-        return json.load(r)["count"]
+        return json.load(r)
+
+
+def tokenize(base_url: str, model: str, text: str) -> int:
+    """Token count of `text` on the served model. vLLM's /tokenize; on a server without
+    it (edge0-strata, sprint 29) Anthropic's /v1/messages/count_tokens, which counts the
+    text as one templated user turn — about 50 tokens over on edge0, immaterial for sizing."""
+    try:
+        return _post(
+            base_url.rsplit("/v1", 1)[0] + "/tokenize", {"model": model, "prompt": text}
+        )["count"]
+    except urllib.error.HTTPError as e:
+        if e.code != 404:
+            raise
+    body = {
+        "model": model,
+        "max_tokens": 1,
+        "messages": [{"role": "user", "content": text}],
+    }
+    return _post(base_url.rstrip("/") + "/messages/count_tokens", body)["input_tokens"]
 
 
 def score(answer: str, expect: list[str]) -> tuple[int, int]:

@@ -72,6 +72,11 @@ def test_effort_checks():
         probes["explain-config"]["check"],
     )[0]
     assert not check("It always restarts.", probes["explain-config"]["check"])[0]
+    # sprint 29: Edge0-145B at xhigh, a right answer the list used to miss
+    assert check(
+        "It restarts after 5 seconds if the process exits with a failure.",
+        probes["explain-config"]["check"],
+    )[0]
     assert check("a=3.9 b=118000 c=79000", probes["kv-arith"]["check"])[0]
     assert not check("a=3.9 b=200000 c=79000", probes["kv-arith"]["check"])[0]
     assert check(
