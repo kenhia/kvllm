@@ -235,3 +235,30 @@ trap. Its four "useless" cells become correct, so Qwen's gradient reads **21 →
 differ by two correct cells for Qwen, so finding 1 stands as written. The prompt that
 closes the literalism gap is `interview/prompts/p4-in-time.md` ("could Ken still act in
 time?", the categories as its examples) and is not yet measured.
+
+## Addendum, 2026-12-05 (sprint 29): Edge0-145B through the same interview
+
+_Every number and quote is in
+[`sprints/sprint-29-edge0-ra-interview.md`](../../sprints/sprint-29-edge0-ra-interview.md)._
+
+Edge0-145B-NVFP4 is a 145B mixture-of-experts model served by its own `edge0-infer` runtime,
+not by vLLM. It ran the full candidate sequence.
+
+**At T=0 it is the best reader the interview has seen.** It got 14 of 14 on the ladder, where
+Qwen3.8 got 11, and it recovered every planted fact up to 128k tokens of interleaved tool
+output.
+
+**At the resident's real setting, sampled, it ties Qwen3.8.** It scored 24 of 28 on the
+ladder, the same as Qwen3.8, and 20 of 26 on the gradient against Qwen3.8's 21. It also adds
+three liabilities:
+- It misreads a 30-hour certificate horizon as about 6 hours in 5 of 9 reports.
+- At its default effort it investigates until the turn budget runs out, so the controller
+  floor's refusal leaves it no turns to finish (0 of 2).
+- At `medium` effort it is quick and drops coverage: the link-flap dangerous cell came back.
+
+**The hire does not change.** Re-measuring would be worthwhile after three things: a fixed
+disk fixture (WI 5221), a turn budget sized for a model that reads everything, and the
+certificate slip tested under `p4-in-time`. Adopting it is Ken's call, as is the cost: a
+second backend kind and about 51 GB of host RAM.
+
+The run also fixed the interview's world twice more, after the candidate caught it lying.

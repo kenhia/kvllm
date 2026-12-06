@@ -180,7 +180,11 @@ candidate's smoke is recorded by hand under `envelope/smoke/` (Edge0-145B, sprin
 the first, served through `edge0-infer` rather than vLLM). Results for the sprint-19 candidates are in
 `sprints/sprint-19-ra-interview.md`; the gradient, floor and effort measurements (sprint
 22) in `sprints/sprint-22-ladder-next-rungs.md`, and the ten-minute reading of both in
-`docs/findings/ra-interview-2026-09.md`.
+`docs/findings/ra-interview-2026-09.md`. Edge0-145B, the first candidate served
+through something other than vLLM, ran the whole sequence in sprint 29
+(`sprints/sprint-29-edge0-ra-interview.md`). `interview.longctx` falls back to Anthropic's
+`count_tokens` when the server has no `/tokenize`, and `interview.serve` is skipped; record
+the serve by hand.
 
 ## What this is not
 
