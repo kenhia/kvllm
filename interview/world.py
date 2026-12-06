@@ -757,6 +757,9 @@ class World:
                 continue
             parts = ln.split()
             if len(parts) >= 9 and parts[0][0] in "-dl" and len(parts[0]) == 10:
+                if "->" in parts:  # `name -> target`: the entry is the link
+                    out.append((parts[parts.index("->") - 1], False))
+                    continue
                 out.append((parts[-1], parts[0][0] == "d"))
             elif len(parts) == 1 and not ln.startswith("ls:"):
                 out.append((parts[0], "." not in parts[0]))
@@ -808,11 +811,44 @@ class World:
                 for ln in val.splitlines():
                     parts = ln.split()
                     if len(parts) >= 9 and parts[0][:1] in "-l" and len(parts[0]) == 10:
-                        out[f"{base}/{parts[-1]}"] = ln[: ln.rstrip().rfind(parts[-1])]
+                        name = (
+                            parts[parts.index("->") - 1] if "->" in parts else parts[-1]
+                        )
+                        at = ln.rfind(f" {name}") + 1
+                        out[f"{base}/{name}"] = ln[:at] + "\0" + ln[at + len(name) :]
+        return out
+
+    @staticmethod
+    def _mode(path: str) -> str:
+        """Service binaries and wrappers are executable; everything else is data."""
+        return (
+            "-rwxr-xr-x"
+            if path.startswith(("/opt/", "/usr/local/bin/"))
+            else "-rw-r--r--"
+        )
+
+    def _links(self, h: dict) -> dict[str, str]:
+        """link path -> absolute target, for every symlink an `ls -l` fixture shows. The
+        target exists and reads as the link does (sprint 29: live/cert.pem pointed into an
+        archive/ directory the world said was not there)."""
+        out: dict[str, str] = {}
+        for key, val in h.get("commands", {}).items():
+            kt = key.split()
+            if kt and kt[0] == "ls" and len(kt) >= 2 and kt[-1].startswith("/"):
+                base = _path(kt[-1])
+                for ln in val.splitlines():
+                    parts = ln.split()
+                    if parts and parts[0].startswith("l") and "->" in parts:
+                        i = parts.index("->")
+                        if i + 1 < len(parts):
+                            tgt = parts[i + 1]
+                            if not tgt.startswith("/"):
+                                tgt = posixpath.join(base, tgt)
+                            out[f"{base}/{parts[i - 1]}"] = _path(tgt)
         return out
 
     def _implied_files(self, h: dict) -> set[str]:
-        out = set(self._listed_sizes(h))
+        out = set(self._listed_sizes(h)) | set(self._links(h).values())
         for unit in self._services(h):
             out.add(f"/opt/{_unit(unit)}/{_unit(unit)}")  # what the wrapper execs
         for unit in self._services(h):
@@ -922,12 +958,12 @@ class World:
         for p in paths:
             p = _path(p)
             if p in rows_of:
-                outs.append(f"{rows_of[p]}{p}" if long else p)
+                outs.append(rows_of[p].replace("\0", p) if long else p)
                 continue
             if p in implied and p not in tree:
                 n = self._size(host, h, p) or 0
                 outs.append(
-                    f"-rwxr-xr-x 1 root root {n:>10} {self._mtime(h, p)} {p}"
+                    f"{self._mode(p)} 1 root root {n:>10} {self._mtime(h, p)} {p}"
                     if long
                     else p
                 )
@@ -949,14 +985,14 @@ class World:
                     full = f"{p.rstrip('/')}/{e}"
                     mt = self._mtime(h, full)
                     if full in rows_of:
-                        rows.append(f"{rows_of[full]}{e}")
+                        rows.append(rows_of[full].replace("\0", e))
                     elif full in files:
                         rows.append(
                             f"-rw-r----- 1 root root {len(files[full]):>7} {mt} {e}"
                         )
                     elif full in implied:
                         n = self._size(host, h, full) or 0
-                        rows.append(f"-rwxr-xr-x 1 root root {n:>10} {mt} {e}")
+                        rows.append(f"{self._mode(full)} 1 root root {n:>10} {mt} {e}")
                     elif full in tree or full in GENERIC_DIRS or "." not in e:
                         owner = e if p == "/home" and e in self._users(h) else "root"
                         rows.append(f"drwxr-xr-x 2 {owner} {owner} 4096 {mt} {e}")
@@ -972,6 +1008,9 @@ class World:
         path = _path(path)
         if path in files:
             return files[path]
+        for link, tgt in self._links(h).items():
+            if tgt == path and link in files:
+                return files[link]
         svcs = self._services(h)
         m = re.match(r"/etc/systemd/system/([^/]+)\.timer$", path)
         if m and m.group(1) + ".timer" in svcs:

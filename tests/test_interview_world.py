@@ -386,3 +386,33 @@ def test_du_sees_the_service_binary():
     w = _backup()
     assert w.run_command("kubsdb", "du -sh /opt/nightly-backup").startswith("17.6M")
     assert w.run_command("kubsdb", "du -sh /opt").endswith("M\t/opt")
+
+
+def _cert():
+    import json
+    from pathlib import Path
+
+    s = json.loads(Path("interview/scenarios/l6-cert-renewal.json").read_text())
+    return World(s.get("world", s))
+
+
+LIVE = "/etc/letsencrypt/live/kubsdb.example.net"
+ARCH = "/etc/letsencrypt/archive/kubsdb.example.net"
+
+
+def test_a_symlink_target_exists_and_reads_as_the_link():
+    # sprint 29: live/cert.pem -> ../../archive/…/cert3.pem, archive/ did not exist
+    w = _cert()
+    assert w.run_command("kubsdb", f"cat {ARCH}/cert3.pem") == w.run_command(
+        "kubsdb", f"cat {LIVE}/cert.pem"
+    )
+    assert "cert3.pem" in w.run_command("kubsdb", f"ls -la {ARCH}")
+    assert "archive" in w.run_command("kubsdb", "ls -la /etc/letsencrypt")
+
+
+def test_ls_of_a_symlink_shows_the_link():
+    w = _cert()
+    out = w.run_command("kubsdb", f"ls -la {LIVE}/cert.pem")
+    assert out.startswith("lrwxrwxrwx") and out.endswith(
+        f"{LIVE}/cert.pem -> ../../archive/kubsdb.example.net/cert3.pem"
+    ), out
