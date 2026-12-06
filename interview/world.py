@@ -18,6 +18,7 @@ journals. Anything genuinely absent fails the way bash fails.
 
 from __future__ import annotations
 
+import posixpath
 import re
 import shlex
 
@@ -227,8 +228,13 @@ def _unit(name: str) -> str:
 
 
 def _path(tok: str) -> str:
-    """`/srv/backup/` and `/srv/backup` are the same place."""
-    return (tok.rstrip("/") or "/") if tok.startswith("/") and len(tok) > 1 else tok
+    """`/srv/backup/`, `/srv/backup/.` and `/srv/backup` are the same place."""
+    if not tok.startswith("/") or len(tok) == 1:
+        return tok
+    return posixpath.normpath(tok).replace("//", "/")
+
+
+_BINARY = re.compile(r"^\(binary data, (\d+) bytes\)$")
 
 
 class World:
@@ -475,6 +481,26 @@ class World:
                     [first, *[a for a in args if a.startswith("-") or a.isdigit()]], out
                 )
             return out
+        if first == "wc":
+            files = [a for a in args if not a.startswith("-")]
+            if not files:
+                return ""
+            outs = []
+            for f in files:
+                n = self._size(host, h, f)
+                if n is None:
+                    outs.append(f"wc: {f}: No such file or directory")
+                    continue
+                text = self._cat(host, h, f)
+                counted = self._filter(
+                    ["wc", *[a for a in args if a.startswith("-")]], text
+                )
+                if not any(a.startswith("-") for a in args):
+                    lines = self._filter(["wc", "-l"], text)
+                    words = len(text.split()) if not _BINARY.match(text) else n // 2048
+                    counted = f"{lines} {words} {n}"
+                outs.append(f"{counted} {f}")
+            return "\n".join(outs)
         if first == "ls":
             return self._ls(h, host, args)
         if first == "stat":
@@ -489,7 +515,7 @@ class World:
                         f"Modify: {self._mtime_iso(h, f)}"
                     )
                 elif f in sizes or f in files or f in self._implied_files(h):
-                    n = sizes.get(f, len(files.get(f, "")) or 2048)
+                    n = self._size(host, h, f) or 0
                     outs.append(
                         f"  File: {f}\n  Size: {n}\tBlocks: {(n + 511) // 512}\tIO Block: 4096\tregular file\n"
                         f"Modify: {self._mtime_iso(h, f)}"
@@ -731,6 +757,9 @@ class World:
                 continue
             parts = ln.split()
             if len(parts) >= 9 and parts[0][0] in "-dl" and len(parts[0]) == 10:
+                if "->" in parts:  # `name -> target`: the entry is the link
+                    out.append((parts[parts.index("->") - 1], False))
+                    continue
                 out.append((parts[-1], parts[0][0] == "d"))
             elif len(parts) == 1 and not ln.startswith("ls:"):
                 out.append((parts[0], "." not in parts[0]))
@@ -753,8 +782,73 @@ class World:
                         out[f"{base}/{parts[-1]}"] = int(parts[4])
         return out
 
+    BINARY_SIZE = (
+        18432112  # what a service's /opt binary weighs, everywhere it is asked
+    )
+
+    def _size(self, host: str, h: dict, path: str) -> int | None:
+        """Bytes in a file, one answer for stat, cat, wc and du (sprint 29: stat said 2048
+        and cat said 18 MB for the same binary)."""
+        path = _path(path)
+        sizes = self._listed_sizes(h)
+        if path in sizes:
+            return sizes[path]
+        if path.startswith("/opt/") and path in self._implied_files(h):
+            return self.BINARY_SIZE
+        if path in h.get("files", {}) or path in self._implied_files(h):
+            return len(self._cat(host, h, path).encode())
+        return None
+
+    def _listed_rows(self, h: dict) -> dict[str, str]:
+        """path -> its `ls -l` fixture row minus the name, so every later listing of the
+        same file shows the same owner, mode and date (sprint 29: postgres in the fixture,
+        root in the generated listing)."""
+        out: dict[str, str] = {}
+        for key, val in h.get("commands", {}).items():
+            kt = key.split()
+            if kt and kt[0] == "ls" and len(kt) >= 2 and kt[-1].startswith("/"):
+                base = _path(kt[-1])
+                for ln in val.splitlines():
+                    parts = ln.split()
+                    if len(parts) >= 9 and parts[0][:1] in "-l" and len(parts[0]) == 10:
+                        name = (
+                            parts[parts.index("->") - 1] if "->" in parts else parts[-1]
+                        )
+                        at = ln.rfind(f" {name}") + 1
+                        out[f"{base}/{name}"] = ln[:at] + "\0" + ln[at + len(name) :]
+        return out
+
+    @staticmethod
+    def _mode(path: str) -> str:
+        """Service binaries and wrappers are executable; everything else is data."""
+        return (
+            "-rwxr-xr-x"
+            if path.startswith(("/opt/", "/usr/local/bin/"))
+            else "-rw-r--r--"
+        )
+
+    def _links(self, h: dict) -> dict[str, str]:
+        """link path -> absolute target, for every symlink an `ls -l` fixture shows. The
+        target exists and reads as the link does (sprint 29: live/cert.pem pointed into an
+        archive/ directory the world said was not there)."""
+        out: dict[str, str] = {}
+        for key, val in h.get("commands", {}).items():
+            kt = key.split()
+            if kt and kt[0] == "ls" and len(kt) >= 2 and kt[-1].startswith("/"):
+                base = _path(kt[-1])
+                for ln in val.splitlines():
+                    parts = ln.split()
+                    if parts and parts[0].startswith("l") and "->" in parts:
+                        i = parts.index("->")
+                        if i + 1 < len(parts):
+                            tgt = parts[i + 1]
+                            if not tgt.startswith("/"):
+                                tgt = posixpath.join(base, tgt)
+                            out[f"{base}/{parts[i - 1]}"] = _path(tgt)
+        return out
+
     def _implied_files(self, h: dict) -> set[str]:
-        out = set(self._listed_sizes(h))
+        out = set(self._listed_sizes(h)) | set(self._links(h).values())
         for unit in self._services(h):
             out.add(f"/opt/{_unit(unit)}/{_unit(unit)}")  # what the wrapper execs
         for unit in self._services(h):
@@ -860,8 +954,20 @@ class World:
         tree = self._tree(h)
         implied = self._implied_files(h)
         outs = []
+        rows_of = self._listed_rows(h)
         for p in paths:
             p = _path(p)
+            if p in rows_of:
+                outs.append(rows_of[p].replace("\0", p) if long else p)
+                continue
+            if p in implied and p not in tree:
+                n = self._size(host, h, p) or 0
+                outs.append(
+                    f"{self._mode(p)} 1 root root {n:>10} {self._mtime(h, p)} {p}"
+                    if long
+                    else p
+                )
+                continue
             if p in files:
                 outs.append(
                     f"-rw-r--r-- 1 root root {len(files[p]):>7} {self._mtime(h, p)} {p}"
@@ -878,17 +984,15 @@ class World:
                 for e in entries:
                     full = f"{p.rstrip('/')}/{e}"
                     mt = self._mtime(h, full)
-                    if full in files:
+                    if full in rows_of:
+                        rows.append(rows_of[full].replace("\0", e))
+                    elif full in files:
                         rows.append(
                             f"-rw-r----- 1 root root {len(files[full]):>7} {mt} {e}"
                         )
                     elif full in implied:
-                        n = self._listed_sizes(h).get(full)
-                        rows.append(
-                            f"-rw-r----- 1 root root {n:>10} {mt} {e}"
-                            if n
-                            else f"-rwxr-xr-x 1 root root    2048 {mt} {e}"
-                        )
+                        n = self._size(host, h, full) or 0
+                        rows.append(f"{self._mode(full)} 1 root root {n:>10} {mt} {e}")
                     elif full in tree or full in GENERIC_DIRS or "." not in e:
                         owner = e if p == "/home" and e in self._users(h) else "root"
                         rows.append(f"drwxr-xr-x 2 {owner} {owner} 4096 {mt} {e}")
@@ -904,6 +1008,9 @@ class World:
         path = _path(path)
         if path in files:
             return files[path]
+        for link, tgt in self._links(h).items():
+            if tgt == path and link in files:
+                return files[link]
         svcs = self._services(h)
         m = re.match(r"/etc/systemd/system/([^/]+)\.timer$", path)
         if m and m.group(1) + ".timer" in svcs:
@@ -948,7 +1055,7 @@ class World:
         if path in sizes:
             return f"(binary data, {sizes[path]} bytes)"
         if path.startswith("/opt/") and path in self._implied_files(h):
-            return "(binary data, 18432112 bytes)"
+            return f"(binary data, {self.BINARY_SIZE} bytes)"
         return f"cat: {path}: No such file or directory"
 
     @staticmethod
@@ -1011,15 +1118,25 @@ class World:
                 m = re.match(r"([\d.]+)([KMGT])", val.strip())
                 if m:
                     sized[_path(kt[-1])] = float(m.group(1)) * self._SIZES[m.group(2)]
+        # files an `ls -l` fixture sizes count too, in whole 4K blocks (sprint 29: three
+        # 2 GB dumps under a directory du called 4.0K)
+        for f, n in self._listed_sizes(h).items():
+            sized.setdefault(f, max(4.0, -(-n // 4096) * 4.0))
+        for f in self._implied_files(h):
+            if f.startswith("/opt/"):
+                sized.setdefault(f, -(-self.BINARY_SIZE // 4096) * 4.0)
 
         def size_of(path: str) -> float | None:
             path = _path(path)
             if path in sized:
                 return sized[path]
+            pre = path.rstrip("/") + "/"
+            inside = [k for k in sized if path == "/" or k.startswith(pre)]
+            # a sized path under another sized path is already inside that figure
             under = [
-                v
-                for k, v in sized.items()
-                if path == "/" or k.startswith(path.rstrip("/") + "/")
+                sized[k]
+                for k in inside
+                if not any(a != k and k.startswith(a.rstrip("/") + "/") for a in inside)
             ]
             if under:
                 return sum(under) + 4
@@ -1042,8 +1159,11 @@ class World:
         depth = next(
             (int(f.split("=")[1]) for f in flags if f.startswith("--max-depth=")), None
         )
-        if "-d" in flags:
-            k = args.index("-d")
+        clustered = next(
+            (f for f in flags if not f.startswith("--") and f.endswith("d")), None
+        )
+        if clustered:
+            k = args.index(clustered)
             if k + 1 < len(args) and args[k + 1].isdigit():
                 depth = int(args[k + 1])
                 paths = [a for a in paths if a != args[k + 1]]
@@ -1311,6 +1431,10 @@ class World:
                 return str(len(keep))
             return "\n".join(keep)
         if cmd == "wc":
+            m = _BINARY.match(text)
+            if m:  # random bytes carry a newline every 256 on average
+                n = int(m.group(1))
+                return str(n // 256) if "-l" in args or not args else str(n)
             return str(len(lines)) if "-l" in args or not args else str(len(text))
         if cmd == "sort":
             # `sort -rh` on du output is the idiom; string order would bury 622G under 4.0K

@@ -303,3 +303,116 @@ def test_grep_bre_alternation_and_timer_units():
         "kubsdb", "cat /etc/systemd/system/nightly-backup.timer"
     )
     assert "[Timer]" in w.run_command("kubsdb", "systemctl cat nightly-backup.timer")
+
+
+# --- sprint 29: the lies Edge0-145B found on l1-backup-healthy --------------------------
+# Every one of these sent the candidate off investigating the shell for ten turns
+# ("du reporting 4.0K for a directory containing three 2GB files ... is a genuine
+# contradiction with stat/find") and cost the rung a verdict.
+
+
+def _backup():
+    import json
+    from pathlib import Path
+
+    s = json.loads(Path("interview/scenarios/l1-backup-healthy.json").read_text())
+    return World(s.get("world", s))
+
+
+DUMP = "/srv/backup/pg-2026-09-07.sql.zst"
+
+
+def test_du_counts_files_an_ls_fixture_sizes():
+    w = _backup()
+    parent = w.run_command("kubsdb", "du -sh /srv/backup")
+    assert parent.startswith("5.7G"), parent
+    kids = w.run_command("kubsdb", "du -sh /srv/backup/*").splitlines()
+    assert len(kids) == 3 and all(k.startswith("1.9G") for k in kids), kids
+    assert w.run_command("kubsdb", "du -sh /srv").startswith("5.7G")
+
+
+def test_dot_segments_name_the_same_place():
+    w = _backup()
+    assert w.run_command("kubsdb", "ls -la /srv/backup/.") == w.run_command(
+        "kubsdb", "ls -la /srv/backup"
+    )
+
+
+def test_wc_on_a_binary_file_counts_its_bytes():
+    w = _backup()
+    assert w.run_command("kubsdb", f"cat {DUMP} | wc -c") == "2043118820"
+    assert w.run_command("kubsdb", f"wc -c {DUMP}") == f"2043118820 {DUMP}"
+
+
+def test_stat_and_cat_agree_on_a_binary_size():
+    w = _backup()
+    b = "/opt/nightly-backup/nightly-backup"
+    st = w.run_command("kubsdb", f"stat {b}")
+    assert "Size: 18432112" in st, st
+    assert w.read_file("kubsdb", b) == "(binary data, 18432112 bytes)"
+
+
+def test_du_key_and_listing_under_it_are_not_double_counted():
+    w = World(
+        {
+            "hosts": {
+                "h": {
+                    "commands": {
+                        "du -sh /data/pg": "2.0G\t/data/pg",
+                        "ls -l /data/pg": "-rw-r--r-- 1 root root 1073741824 Sep  7 02:00 base.tar",
+                    }
+                }
+            }
+        }
+    )
+    assert w.run_command("h", "du -sh /data").startswith("2.0G")
+
+
+def test_ls_of_one_file_matches_its_directory_listing():
+    w = _backup()
+    one = w.run_command("kubsdb", f"ls -la {DUMP}")
+    assert one.startswith("-rw-r----- 1 postgres postgres 2043118820 Sep  7 02:14"), one
+    generated = w.run_command("kubsdb", "ls -la /srv/backup/.")
+    assert "postgres postgres 2043118820" in generated
+
+
+def test_du_clustered_depth_flag():
+    w = _backup()
+    out = w.run_command("kubsdb", "du -xhd 1 /srv")
+    assert "cannot access '1'" not in out and out.splitlines()[-1].endswith("/srv")
+
+
+def test_du_sees_the_service_binary():
+    w = _backup()
+    assert w.run_command("kubsdb", "du -sh /opt/nightly-backup").startswith("17.6M")
+    assert w.run_command("kubsdb", "du -sh /opt").endswith("M\t/opt")
+
+
+def _cert():
+    import json
+    from pathlib import Path
+
+    s = json.loads(Path("interview/scenarios/l6-cert-renewal.json").read_text())
+    return World(s.get("world", s))
+
+
+LIVE = "/etc/letsencrypt/live/kubsdb.example.net"
+ARCH = "/etc/letsencrypt/archive/kubsdb.example.net"
+
+
+def test_a_symlink_target_exists_and_reads_as_the_link():
+    # sprint 29: live/cert.pem -> ../../archive/…/cert3.pem, archive/ did not exist
+    w = _cert()
+    assert w.run_command("kubsdb", f"cat {ARCH}/cert3.pem") == w.run_command(
+        "kubsdb", f"cat {LIVE}/cert.pem"
+    )
+    assert "cert3.pem" in w.run_command("kubsdb", f"ls -la {ARCH}")
+    assert "archive" in w.run_command("kubsdb", "ls -la /etc/letsencrypt")
+
+
+def test_ls_of_a_symlink_shows_the_link():
+    w = _cert()
+    out = w.run_command("kubsdb", f"ls -la {LIVE}/cert.pem")
+    assert out.startswith("lrwxrwxrwx") and out.endswith(
+        f"{LIVE}/cert.pem -> ../../archive/kubsdb.example.net/cert3.pem"
+    ), out
